@@ -75,6 +75,9 @@ async function fetchReport(reportName, params, columns) {
   });
   if (!response.ok) throw new Error(`${reportName} 接口 HTTP ${response.status}`);
   const payload = await response.json();
+  // 查询窗口内无数据时接口返回 success:false + result:null + "返回数据为空"（code 9201），
+  // 属正常空窗口（如年末无新股申购），不是故障，按空结果处理；其余异常仍然抛错以保留旧数据。
+  if (payload?.result == null && (payload?.code === 9201 || payload?.message === "返回数据为空")) return [];
   if (!payload?.success || !Array.isArray(payload?.result?.data)) throw new Error(`${reportName} 接口返回异常: ${payload?.message ?? "未知错误"}`);
   return payload.result.data;
 }
@@ -205,7 +208,11 @@ function validateNews(rows) {
 
 async function update() {
   const range = dateRange();
-  const rows = (await Promise.all([fetchIpo(range), fetchLift(range), fetchDividend(range), fetchMacro(range)])).flat();
+  const categoryLabels = ["新股申购", "限售解禁", "分红除权", "宏观数据"];
+  const grouped = await Promise.all([fetchIpo(range), fetchLift(range), fetchDividend(range), fetchMacro(range)]);
+  // 某类报表在窗口内无数据属正常（如年末无新股、假期无解禁），该类计 0 条即可
+  console.log(`A股日历抓取：${grouped.map((rows, index) => `${categoryLabels[index]} ${rows.length} 条`).join("，")}。`);
+  const rows = grouped.flat();
   // 长假期窗口内可能没有任何事件；此时保留旧文件而不是覆盖为空
   const hasCalendar = rows.length > 0 || existsSync(outputPath);
   if (!hasCalendar) throw new Error("A股日历数据不足且无历史文件");
